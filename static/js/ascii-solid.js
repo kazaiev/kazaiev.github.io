@@ -1,8 +1,9 @@
 "use strict";
 // A wireframe solid drawn live in characters, on the same dark screen as the ASCII heroes: a slab the
-// shape of an e-reader (3:4, thin), a Tesser-4C7 tile, or the parking light's LED strip, floats, turning
-// slowly and bobbing. The strip swings rather than spins, so its LEDs stay in view, and they run the
-// firmware's own cycle as a car parks. Its edges are bold characters, the
+// shape of an e-reader (3:4, thin), a Tesser-4C7 tile, the parking light's LED strip, or the Ascended
+// Lotus, floats, turning slowly and bobbing. The strip swings rather than spins, so its LEDs stay in view,
+// and they run the firmware's own cycle as a car parks. The lotus's petals glow from inside, breathing on
+// its firmware's own breath, with a stick standing in it. Its edges are bold characters, the
 // same family as the fox and the drop, each cell keeping its own character as the edge passes through it;
 // corners are +. Nearer edges are brighter; the corners take the theme's second colour. A dim field of
 // characters sits behind it, and a blurred copy of the edges glows. With reduced motion it draws one frame.
@@ -15,11 +16,31 @@
   const FONT = '"JetBrains Mono", Menlo, "SF Mono", Monaco, monospace';
   const FIELD_CHARS = Array.from("0123456789abcdefxyz{}[]()<>;:=+*/&|!?#$%@");
   const EDGE_CHARS = Array.from("ABCDEFGHKMNRSWXZ0123456789#$%&@*{}[]<>=?");
+  // the lotus's inner glow: small characters, so the light reads as light and the edges stay edges
+  const GLOW_CHARS = Array.from(".:'`,;-~");
   // a cell's own character, the same every time an edge passes through it
   const cellChar = (x, y) => EDGE_CHARS[(((x * 73856093) ^ (y * 19349663)) >>> 0) % EDGE_CHARS.length];
   const FPS = 30;
   // a rectangle across the solid at depth z, drawn as a loop of edges in `col` ("edge" or "corner")
   const rect = (w, h, z, col) => ({ col, pts: [[-w, -h, z], [w, -h, z], [w, h, z], [-w, h, z]] });
+  // The Ascended Lotus: the lower half of a regular dodecahedron standing on a face, cut along its zigzag
+  // equator (106 mm across, 52 tall). The pentagon floor, and five faces leaning out from it, each a petal
+  // whose tip is a high point of the zigzag. With the zigzag's radius 1, the floor's radius is 1/φ and the
+  // zigzag's low and high points sit 1/φ and 1 above it. A stick stands in the floor's centre.
+  const lotus = () => {
+    const PHI = (1 + Math.sqrt(5)) / 2, y0 = -0.8, b = [], u = [], w = [], edges = [], rim = [], faces = [[0, 1, 2, 3, 4]];
+    const at = (r, a, y) => [r * Math.cos(a), y, r * Math.sin(a)];
+    for (let i = 0; i < 5; i++) {
+      const a = i * 2 * Math.PI / 5;
+      b.push(at(1 / PHI, a, y0)); u.push(at(1, a, y0 + 1 / PHI)); w.push(at(1, a + Math.PI / 5, y0 + 1));
+    }
+    for (let i = 0; i < 5; i++) {  // vertices: the floor 0-4, the zigzag's low points 5-9, its tips 10-14
+      const j = (i + 1) % 5;
+      edges.push([i, j], [i, 5 + i]); rim.push([5 + i, 10 + i], [10 + i, 5 + j]);
+      faces.push([i, j, 5 + j, 10 + i, 5 + i]);
+    }
+    return { verts: [...b, ...u, ...w], edges, rim, faces, stick: [[0, y0, 0], [0, 0.95, 0]], breath: true, tilt: 0.3, zoom: 0.95, at: 0.31 };
+  };
   // half sizes of each solid, on the axes x (width), y (height), z (depth), and any loops drawn on it
   const SOLIDS = {
     slab: { half: [0.75, 1.0, 0.13] },
@@ -28,6 +49,21 @@
     tile: { half: [0.8, 0.8, 0.31], loops: [rect(0.8, 0.8, 0.266, "corner"), rect(0.8, 0.8, 0.133, "corner"), rect(0.46, 0.35, 0.31, "edge")] },
     // the parking light's strip, 22 LEDs up its face, standing on end; at rest, the bar nearly full
     strip: { half: [0.17, 1.25, 0.03], leds: 22, swing: true, rest: 6.0 },
+    lotus: lotus(),
+  };
+  // the lotus's breath, as in its firmware: a 6 s sine, never below 60%
+  const BREATH_S = 6.0, BREATH_LOW = 0.6;
+  const breath = t => BREATH_LOW + (1 - BREATH_LOW) * 0.5 * (1 + Math.sin(2 * Math.PI * t / BREATH_S));
+  // a box's 8 corners from its half sizes: corner i is +x if i & 4, +y if i & 2, +z if i & 1
+  const box = ([hx, hy, hz]) => Array.from({ length: 8 }, (_, i) => [i & 4 ? hx : -hx, i & 2 ? hy : -hy, i & 1 ? hz : -hz]);
+  // is cell (x, y) inside the polygon ps (each [x, y, ...])
+  const inside = (x, y, ps) => {
+    let c = false;
+    for (let i = 0, j = ps.length - 1; i < ps.length; j = i++) {
+      const [xi, yi] = ps[i], [xj, yj] = ps[j];
+      if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c;
+    }
+    return c;
   };
   // the strip's colours, by position along the bar as in the firmware: green to half, amber to 80%, then red
   const LED_GREEN = [70, 220, 100], LED_AMBER = [255, 165, 40], LED_RED = [255, 70, 55];
@@ -48,7 +84,12 @@
     constructor(el) {
       this.el = el;
       const solid = SOLIDS[el.dataset.solid] || SOLIDS.slab;
-      this.half = solid.half; this.loops = solid.loops || [];
+      this.half = solid.half || [1, 1, 1]; this.loops = solid.loops || [];
+      this.verts = solid.verts || box(this.half); this.edges = solid.edges || EDGES; this.faces = solid.faces || [];
+      this.rim = solid.rim || [];  // edges drawn in the second colour (the lotus's petal outlines)
+      this.stick = solid.stick || null; this.breathes = !!solid.breath;
+      // size and place across (a fraction of the width); `data-zoom` / `data-at` on the element override them (a card)
+      this.tilt = solid.tilt ?? 0.32; this.zoom = +el.dataset.zoom || solid.zoom || 1; this.at = +el.dataset.at || solid.at || 0.36;
       this.leds = solid.leds || 0; this.swing = !!solid.swing; this.rest = solid.rest || 7.0;
       const style = getComputedStyle(el);
       this.edge = rgb(style.getPropertyValue("--accent") || "#f75c14");
@@ -85,8 +126,8 @@
       for (let y = 0; y < this.rows; y++) for (let x = 0; x < this.cols; x++)
         if (Math.random() < 0.82) this.glyph(fx, x, y, pick(FIELD_CHARS));
       // the solid's centre and scale, in cells: left of middle, about 70% of the height
-      this.cx = this.cols * 0.36; this.cy = this.rows * 0.47;
-      this.scale = this.rows * 0.52;
+      this.cx = this.cols * this.at; this.cy = this.rows * 0.47;
+      this.scale = this.rows * 0.52 * this.zoom;
       if (REDUCED) this.draw(this.rest);
     }
 
@@ -101,7 +142,7 @@
 
     // the turn at time t, as a function from a point on the solid to [cell x, cell y, depth]
     turn(t) {
-      const yaw = this.swing ? 1.05 * Math.sin(t * 0.3) : t * 0.24, pitch = 0.32 + 0.1 * Math.sin(t * 0.37), roll = 0.08 * Math.sin(t * 0.23);
+      const yaw = this.swing ? 1.05 * Math.sin(t * 0.3) : t * 0.24, pitch = this.tilt + 0.1 * Math.sin(t * 0.37), roll = 0.08 * Math.sin(t * 0.23);
       const bob = 0.035 * Math.sin(t * 0.61);
       return (x, y, z) => {
         [x, z] = [x * Math.cos(yaw) + z * Math.sin(yaw), -x * Math.sin(yaw) + z * Math.cos(yaw)];
@@ -129,8 +170,7 @@
       sx.clearRect(0, 0, this.W, this.H); gx.clearRect(0, 0, this.W, this.H);
       sx.drawImage(this.fieldC, 0, 0);
       const turn = this.turn(t), [hx, hy, hz] = this.half, cells = new Map();
-      const pts = [];
-      for (let i = 0; i < 8; i++) pts.push(turn(i & 4 ? hx : -hx, i & 2 ? hy : -hy, i & 1 ? hz : -hz));
+      const pts = this.verts.map(p => turn(...p));
       const zs = pts.map(p => p[2]), zmin = Math.min(...zs), zmax = Math.max(...zs);
       const put = (x, y, ch, z, col) => {
         if (x < 0 || y < 0 || x >= this.cols || y >= this.rows) return;
@@ -141,12 +181,32 @@
         const dx = x1 - x0, dy = y1 - y0, n = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy))));
         for (let i = 0; i <= n; i++) {
           const s = i / n, z = z0 + (z1 - z0) * s;
-          const near = zmax > zmin ? (z - zmin) / (zmax - zmin) : 1;
+          const near = zmax > zmin ? Math.min(1, Math.max(0, (z - zmin) / (zmax - zmin))) : 1;
           const x = Math.round(x0 + dx * s), y = Math.round(y0 + dy * s);
           put(x, y, cellChar(x, y), z, mix(this.far, col, near));
         }
       };
-      for (const [a, b] of EDGES) line(pts[a], pts[b], this.edge);
+      // the lotus's faces glow from inside: a sparse fill of the cells they cover, behind every edge, its
+      // brightness (and the whole glow layer's) breathing
+      const br = this.breathes ? breath(t) : 1;
+      if (this.faces.length) {
+        const fill = mix(this.fieldCol, this.corner, 0.2 + 0.4 * br);
+        for (const f of this.faces) {
+          const ps = f.map(i => pts[i]), xs = ps.map(p => p[0]), ys = ps.map(p => p[1]);
+          for (let y = Math.floor(Math.min(...ys)); y <= Math.ceil(Math.max(...ys)); y++)
+            for (let x = Math.floor(Math.min(...xs)); x <= Math.ceil(Math.max(...xs)); x++)
+              if (((((x * 73856093) ^ (y * 19349663)) >>> 0) % 11) < 4 && inside(x, y, ps))
+                put(x, y, GLOW_CHARS[(((x * 83492791) ^ (y * 2654435761)) >>> 0) % GLOW_CHARS.length], zmin - 9, fill);
+        }
+      }
+      this.glowC.style.opacity = br;
+      for (const [a, b] of this.edges) line(pts[a], pts[b], this.edge);
+      for (const [a, b] of this.rim) line(pts[a], pts[b], this.corner);
+      if (this.stick) {  // the incense stick, thin and pale; its ember at the top
+        const [s0, s1] = this.stick.map(p => turn(...p));
+        line(s0, s1, mix(this.far, this.corner, 0.5));
+        put(Math.round(s1[0]), Math.round(s1[1]), "*", s1[2] + 3, mix(this.corner, [255, 96, 64], 0.55));
+      }
       for (const loop of this.loops) {
         const ps = loop.pts.map(p => turn(...p)), col = loop.col === "corner" ? this.corner : this.edge;
         for (let i = 0; i < 4; i++) line(ps[i], ps[(i + 1) % 4], col);

@@ -4,7 +4,8 @@
 
 /* One theme per project. `fox` is the k4zka fox's magenta and purple, for everything personal;
    `oxide` is OxidizedInk's rust and verdigris; `tesser` is Tesser-4C7's phosphor and amber; `bench` is
-   Small Builds' sensor-board blue and solder-flux yellow.
+   Small Builds' sensor-board blue and solder-flux yellow; `lotus` is the Ascended Lotus's honey glow and
+   pale gold.
    A new project adds a block here. */
 :root, [data-theme="fox"] {
   --bg: #0b0612; --surface: #150c20; --border: #2b1a3d;
@@ -28,6 +29,12 @@
   --bg: #060910; --surface: #0d131e; --border: #1d2a3e;
   --text: #e4eaf3; --muted: #93a2b8;
   --accent: #4da3ff; --accent-2: #ffd23f; --glow: rgba(77, 163, 255, .5);
+  --screen: #000;
+}
+[data-theme="lotus"] {
+  --bg: #0d0905; --surface: #18110a; --border: #362612;
+  --text: #f2e9dc; --muted: #b5a48c;
+  --accent: #ffa63d; --accent-2: #ffe3a3; --glow: rgba(255, 166, 61, .5);
   --screen: #000;
 }
 
@@ -129,6 +136,8 @@ h3 { font-size: 1.1rem; font-weight: 700; margin: 2rem 0 .4rem; }
 /* prose */
 article p, article li { hyphens: auto; }
 article img { max-width: 100%; height: auto; border-radius: 8px; }
+/* a phone video stands up: as tall as the screen allows, centred, never wider than the column */
+article video { display: block; max-width: 100%; max-height: 80vh; width: auto; height: auto; margin: 1.5rem auto; border-radius: 8px; background: #000; }
 blockquote { margin: 1.5rem 0; padding: .2rem 0 .2rem 1.1rem; border-left: 3px solid var(--accent); color: var(--muted); }
 hr { border: 0; border-top: 1px solid var(--border); margin: 2.5rem 0; }
 code { font-size: .86em; background: var(--surface); padding: .1em .35em; border-radius: 4px; }

@@ -3,7 +3,7 @@ transparent = true
 title = "Small Builds"
 description = "No roadmap for one-day (or less) detours."
 template = "project.html"
-weight = 3
+weight = 4
 sort_by = "date"
 
 [extra]
