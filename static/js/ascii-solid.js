@@ -3,7 +3,8 @@
 // shape of an e-reader (3:4, thin), a Tesser-4C7 tile, the parking light's LED strip, or the Ascended
 // Lotus, floats, turning slowly and bobbing. The strip swings rather than spins, so its LEDs stay in view,
 // and they run the firmware's own cycle as a car parks. The lotus's petals glow from inside, breathing on
-// its firmware's own breath, with a stick standing in it. Its edges are bold characters, the
+// its firmware's own breath, with a stick standing in it. The watch swings a little and its screen shows the
+// reader's own time; every minute a cursor erases it and types the new one, as the cursor_ watchface does. Its edges are bold characters, the
 // same family as the fox and the drop, each cell keeping its own character as the edge passes through it;
 // corners are +. Nearer edges are brighter; the corners take the theme's second colour. A dim field of
 // characters sits behind it, and a blurred copy of the edges glows. With reduced motion it draws one frame.
@@ -41,6 +42,60 @@
     }
     return { verts: [...b, ...u, ...w], edges, rim, faces, stick: [[0, y0, 0], [0, 0.95, 0]], breath: true, tilt: 0.3, zoom: 0.95, at: 0.31 };
   };
+  // A Pebble Time 2-ish watch: a rounded case (its outline at the front and back, joined at the corners),
+  // the screen set into the front, three buttons on the right side, and the strap leaving the top and bottom,
+  // narrower than the case, curling away behind and fading out. The screen shows the time (`clock`).
+  const watch = () => {
+    const hx = 0.8, hy = 0.9, hz = 0.12, r = 0.2, N = 4, verts = [], edges = [], rim = [], fades = [], marks = [];
+    const outline = [];
+    for (const [cx, cy, q] of [[hx - r, hy - r, 0], [r - hx, hy - r, 0.5], [r - hx, r - hy, 1], [hx - r, r - hy, 1.5]])
+      for (let k = 0; k <= N; k++) {
+        const a = (q + 0.5 * k / N) * Math.PI;
+        outline.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);
+      }
+    const n = outline.length;
+    for (const z of [hz, -hz]) for (const [x, y] of outline) verts.push([x, y, z]);
+    for (let i = 0; i < n; i++) edges.push([i, (i + 1) % n], [n + i, n + (i + 1) % n]);
+    for (let c = 0; c < 4; c++) { const i = c * (N + 1) + N / 2; edges.push([i, n + i]); marks.push(i, n + i); }
+    for (const by of [0.38, 0, -0.38]) {  // the buttons, small bumps on the right side
+      const b = verts.length;
+      verts.push([hx, by - 0.08, 0], [hx + 0.07, by - 0.08, 0], [hx + 0.07, by + 0.08, 0], [hx, by + 0.08, 0]);
+      rim.push([b, b + 1], [b + 1, b + 2], [b + 2, b + 3]);
+    }
+    for (const sg of [1, -1]) {  // the strap: two rails curling back, fading as they leave the frame
+      const b = verts.length, w = 0.5, K = 6;
+      for (let k = 0; k <= K; k++) verts.push([-w, sg * (hy + 0.27 * k), -0.03 * k * k], [w, sg * (hy + 0.27 * k), -0.03 * k * k]);
+      edges.push([b, b + 1]);
+      fades.push([b + 4, b + 5, 0.35, 0.35]);  // a keeper across it
+      const f = k => Math.max(0, (k / K - 0.25) / 0.75);  // full near the case, gone at the far end
+      for (let k = 0; k < K; k++) fades.push([b + 2 * k, b + 2 * k + 2, f(k), f(k + 1)], [b + 2 * k + 1, b + 2 * k + 3, f(k), f(k + 1)]);
+    }
+    return { half: [hx, hy, hz], verts, edges, rim, fades, marks, loops: [rect(0.64, 0.7, hz, "edge")],
+             screen: { hw: 0.64, hh: 0.7, z: hz }, clock: true, swing: true, swingAmp: 0.4, roll: 0, tilt: 0.1, zoom: 1.55, fit: 0.9, at: 0.25, rest: 0 };
+  };
+  // the watch's screen: the time in a 3 x 5 pixel font, each pixel two cells wide and one tall (square), and the
+  // date below in plain characters. Phosphor green on black, as on the watch. The cursor erases and retypes the
+  // time every minute at the face's own 180 ms a step (ANIM_FRAME_MS in cursor.c).
+  const PIX = {
+    "0": ["111", "101", "101", "101", "111"], "1": ["010", "110", "010", "010", "111"], "2": ["111", "001", "111", "100", "111"],
+    "3": ["111", "001", "111", "001", "111"], "4": ["101", "101", "111", "001", "001"], "5": ["111", "100", "111", "001", "111"],
+    "6": ["111", "100", "111", "101", "111"], "7": ["111", "001", "001", "001", "001"], "8": ["111", "101", "111", "101", "111"],
+    "9": ["111", "101", "111", "001", "111"], ":": ["0", "1", "0", "1", "0"], "_": ["000", "000", "000", "000", "111"],
+  };
+  const PIXEL = "\u2588";  // a lit screen pixel: drawn as a block, a pixel of the display rather than a character
+  const PHOSPHOR = [0, 255, 0], PHOSPHOR_DIM = [40, 205, 60];
+  const STEP_MS = 180;
+  const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+  const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+  const pad = v => String(v).padStart(2, "0");
+  // the erase-and-retype sequence from one time to the next, as the face runs it
+  const retype = (from, to) => {
+    const f = [from + "_"];
+    for (let i = from.length; i > 0; i--) f.push(from.slice(0, i - 1) + "_");
+    for (let j = 1; j <= to.length; j++) f.push(to.slice(0, j) + "_");
+    f.push(to);
+    return f;
+  };
   // half sizes of each solid, on the axes x (width), y (height), z (depth), and any loops drawn on it
   const SOLIDS = {
     slab: { half: [0.75, 1.0, 0.13] },
@@ -50,6 +105,7 @@
     // the parking light's strip, 22 LEDs up its face, standing on end; at rest, the bar nearly full
     strip: { half: [0.17, 1.25, 0.03], leds: 22, swing: true, rest: 6.0 },
     lotus: lotus(),
+    watch: watch(),
   };
   // the lotus's breath, as in its firmware: a 6 s sine, never below 60%
   const BREATH_S = 6.0, BREATH_LOW = 0.6;
@@ -90,7 +146,11 @@
       this.stick = solid.stick || null; this.breathes = !!solid.breath;
       // size and place across (a fraction of the width); `data-zoom` / `data-at` on the element override them (a card)
       this.tilt = solid.tilt ?? 0.32; this.zoom = +el.dataset.zoom || solid.zoom || 1; this.at = +el.dataset.at || solid.at || 0.36;
-      this.leds = solid.leds || 0; this.swing = !!solid.swing; this.rest = solid.rest || 7.0;
+      this.leds = solid.leds || 0; this.swing = !!solid.swing; this.rest = solid.rest ?? 7.0;
+      this.swingAmp = solid.swingAmp ?? 1.05; this.rollAmp = solid.roll ?? 0.08; this.marks = solid.marks || null; this.fades = solid.fades || [];
+      this.screen = solid.screen || null; this.fit = solid.fit || 0;
+      // the clock: what the screen shows at rest, the retype in flight, and one retype a few seconds in
+      this.clock = solid.clock ? { shown: null, anim: null, kick: performance.now() + 3500 } : null;
       const style = getComputedStyle(el);
       this.edge = rgb(style.getPropertyValue("--accent") || "#f75c14");
       this.corner = rgb(style.getPropertyValue("--accent-2") || "#3cc6c4");
@@ -106,8 +166,10 @@
       new ResizeObserver(() => { clearTimeout(this.rt); this.rt = setTimeout(() => this.layout(), 120); }).observe(el);
       this.layout();
       this.last = 0;
-      if (REDUCED) this.draw(this.rest);
-      else requestAnimationFrame(t => this.frame(t));
+      if (REDUCED) {
+        this.draw(this.rest);
+        if (this.clock) setInterval(() => this.draw(this.rest), 20000);  // a still watch that still tells the time
+      } else requestAnimationFrame(t => this.frame(t));
     }
 
     layout() {
@@ -128,6 +190,8 @@
       // the solid's centre and scale, in cells: left of middle, about 70% of the height
       this.cx = this.cols * this.at; this.cy = this.rows * 0.47;
       this.scale = this.rows * 0.52 * this.zoom;
+      // a solid with `fit` never takes more than that fraction of the width (the watch, on a phone)
+      if (this.fit) this.scale = Math.min(this.scale, this.fit * this.cols / (2 * this.half[0] + 0.2));
       if (REDUCED) this.draw(this.rest);
     }
 
@@ -142,7 +206,7 @@
 
     // the turn at time t, as a function from a point on the solid to [cell x, cell y, depth]
     turn(t) {
-      const yaw = this.swing ? 1.05 * Math.sin(t * 0.3) : t * 0.24, pitch = this.tilt + 0.1 * Math.sin(t * 0.37), roll = 0.08 * Math.sin(t * 0.23);
+      const yaw = this.swing ? this.swingAmp * Math.sin(t * 0.3) : t * 0.24, pitch = this.tilt + 0.1 * Math.sin(t * 0.37), roll = this.rollAmp * Math.sin(t * 0.23);
       const bob = 0.035 * Math.sin(t * 0.61);
       return (x, y, z) => {
         [x, z] = [x * Math.cos(yaw) + z * Math.sin(yaw), -x * Math.sin(yaw) + z * Math.cos(yaw)];
@@ -163,6 +227,64 @@
       else if (c >= 7 && c < 9) { if (Math.floor((c - 7) / 0.3) % 2 === 0) out.fill(LED_RED); }
       else if (c >= 9 && c < 10.5) bar(n);
       return out;
+    }
+
+    // what the screen shows now: the time, or a step of the retype; with reduced motion, just the time
+    clockText(now) {
+      const c = this.clock, hhmm = pad(now.getHours()) + ":" + pad(now.getMinutes()), pn = performance.now();
+      if (REDUCED) return hhmm;
+      if (c.shown === null) c.shown = hhmm;
+      if (!c.anim && (hhmm !== c.shown || (c.kick && pn >= c.kick))) { c.anim = { frames: retype(c.shown, hhmm), t0: pn, to: hhmm }; c.kick = 0; }
+      if (!c.anim) return c.shown;
+      const k = Math.floor((pn - c.anim.t0) / STEP_MS);
+      if (k < c.anim.frames.length) return c.anim.frames[k];
+      c.shown = c.anim.to; c.anim = null;
+      return c.shown;
+    }
+
+    // the screen set into the front: black, with the time and the date on its plane
+    drawScreen(turn, put) {
+      const { hw, hh, z: sz } = this.screen;
+      const cs = [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]].map(([x, y]) => turn(x, y, sz));
+      const xs = cs.map(p => p[0]), ys = cs.map(p => p[1]);
+      // the screen's depth at a cell, from its plane (corner 0 and the edges to corners 1 and 3), just behind
+      // its own content and the bezel, and in front of anything behind the screen
+      const [o, a, b] = [cs[0], cs[1], cs[3]], ux = a[0] - o[0], uy = a[1] - o[1], vx = b[0] - o[0], vy = b[1] - o[1];
+      const det = ux * vy - uy * vx || 1;
+      const depth = (x, y) => {
+        const s = ((x - o[0]) * vy - (y - o[1]) * vx) / det, t = (ux * (y - o[1]) - uy * (x - o[0])) / det;
+        return o[2] + s * (a[2] - o[2]) + t * (b[2] - o[2]);
+      };
+      for (let y = Math.floor(Math.min(...ys)); y <= Math.ceil(Math.max(...ys)); y++)
+        for (let x = Math.floor(Math.min(...xs)); x <= Math.ceil(Math.max(...xs)); x++)
+          if (inside(x, y, cs)) put(x, y, " ", depth(x, y) - 0.004, this.fieldCol);
+      if (!this.clock) return;
+      const now = new Date(), text = this.clockText(now);
+      // one font pixel is one row tall and two cells wide (square), or one cell wide on a screen too narrow
+      // for "HH:MM_" at two (a phone)
+      const wide = 2 * hw * this.scale >= 42, u = 2 / this.scale, pw = (wide ? 2 : 1) / this.scale;
+      const widths = Array.from(text, ch => (PIX[ch] || PIX["0"])[0].length);
+      let x0 = -(widths.reduce((a, b) => a + b, 0) + widths.length - 1) * pw / 2;
+      const top = 0.27;
+      // the text keeps whole rows and columns counted from its first one, taken at the screen's middle, so the
+      // swing and the tilt never stagger a line or drop a row out of a digit
+      const rowOf = y => Math.round(turn(0, y, sz)[1]), row0 = rowOf(top);
+      Array.from(text).forEach((ch, i) => {
+        const g = PIX[ch];
+        if (g) for (let row = 0; row < 5; row++) for (let col = 0; col < g[row].length; col++) {
+          if (g[row][col] !== "1") continue;
+          for (const half of wide ? [0.25, 0.75] : [0.5]) {
+            const [px, , pz] = turn(x0 + (col + half) * pw, top - row * u, sz);
+            put(Math.round(px), row0 + row, PIXEL, pz + 0.02, PHOSPHOR);
+          }
+        }
+        x0 += (widths[i] + 1) * pw;
+      });
+      // the date, one character to a cell, as the face prints it ("%a %e %b", lower case)
+      const date = `${DAYS[now.getDay()]} ${String(now.getDate()).padStart(2, " ")} ${MONTHS[now.getMonth()]}`;
+      const cw = 1 / this.scale;
+      const [dx, , dz] = turn(-(date.length - 1) / 2 * cw, -0.3, sz), col0 = Math.round(dx), drow = rowOf(-0.3);
+      Array.from(date).forEach((ch, i) => { if (ch !== " ") put(col0 + i, drow, ch, dz + 0.02, PHOSPHOR_DIM); });
     }
 
     draw(t) {
@@ -211,7 +333,20 @@
         const ps = loop.pts.map(p => turn(...p)), col = loop.col === "corner" ? this.corner : this.edge;
         for (let i = 0; i < 4; i++) line(ps[i], ps[(i + 1) % 4], col);
       }
-      for (const [x, y, z] of pts) put(Math.round(x), Math.round(y), "+", z + 1, this.corner);
+      // edges that fade into the field along their length (the watch's strap), from fa to fb (1 = gone)
+      for (const [a, b, fa, fb] of this.fades) {
+        const [x0, y0, z0] = pts[a], [x1, y1, z1] = pts[b];
+        const dx = x1 - x0, dy = y1 - y0, n = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy))));
+        for (let i = 0; i <= n; i++) {
+          const s = i / n, f = fa + (fb - fa) * s, z = z0 + (z1 - z0) * s;
+          if (f > 0.9) continue;
+          const near = zmax > zmin ? Math.min(1, Math.max(0, (z - zmin) / (zmax - zmin))) : 1;
+          const x = Math.round(x0 + dx * s), y = Math.round(y0 + dy * s);
+          put(x, y, cellChar(x, y), z, mix(mix(this.far, this.edge, near), this.fieldCol, f));
+        }
+      }
+      if (this.screen) this.drawScreen(turn, put);
+      for (const i of this.marks || pts.keys()) { const [x, y, z] = pts[i]; put(Math.round(x), Math.round(y), "+", z + 1, this.corner); }
       if (this.leds && turn(0, 0, hz)[2] > turn(0, 0, -hz)[2]) {  // only while the LEDs' face is toward us
         const state = this.ledState(t), n = this.leds;
         for (let i = 0; i < n; i++) {
@@ -223,10 +358,14 @@
         }
       }
       sx.font = gx.font = `bold ${this.size}px ${FONT}`;
+      const gap = Math.max(1, Math.round(this.cw * 0.12));
       for (const c of cells.values()) {
         sx.clearRect(c.x * this.cw, c.y * this.chh, this.cw, this.chh);
         sx.fillStyle = gx.fillStyle = css(c.col);
-        this.glyph(sx, c.x, c.y, c.ch); this.glyph(gx, c.x, c.y, c.ch);
+        if (c.ch === PIXEL) {  // a display pixel: a block, with a hairline between rows like an LCD
+          const px = c.x * this.cw, py = c.y * this.chh, w = this.cw, h = this.chh - gap;
+          sx.fillRect(px, py, w, h); gx.fillRect(px, py, w, h);
+        } else { this.glyph(sx, c.x, c.y, c.ch); this.glyph(gx, c.x, c.y, c.ch); }
       }
     }
 
